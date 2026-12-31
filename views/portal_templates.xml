@@ -33,7 +33,7 @@
                                         <div class="input-group input-group-sm">
                                             <input type="text" class="form-control form-control-sm border-right-0 bg-light" t-att-value="tx.boleto_pix_code" readonly="readonly" t-att-id="'pix-code-%s' % tx.id" style="font-family: monospace; font-size: 0.7rem;"/>
                                             <div class="input-group-append">
-                                                <button class="btn btn-primary btn-sm" type="button" t-att-onclick="'var copyText = document.getElementById(\'pix-code-%s\'); copyText.select(); document.execCommand(\'copy\'); alert(\'Código PIX copiado!\');' % tx.id">
+                                                <button class="btn btn-primary btn-sm" type="button" t-att-onclick="'var copyText = document.getElementById(\'pix-code-%s\'); if (navigator.clipboard &amp;&amp; navigator.clipboard.writeText) { navigator.clipboard.writeText(copyText.value).then(function() { alert(\'Código PIX copiado!\'); }).catch(function() { copyText.select(); copyText.setSelectionRange(0, 99999); document.execCommand(\'copy\'); alert(\'Código PIX copiado!\'); }); } else { copyText.select(); copyText.setSelectionRange(0, 99999); document.execCommand(\'copy\'); alert(\'Código PIX copiado!\'); }' % tx.id">
                                                     <i class="fa fa-copy"></i>
                                                 </button>
                                             </div>

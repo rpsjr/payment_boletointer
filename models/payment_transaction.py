@@ -284,6 +284,8 @@ class PaymentTransaction(models.Model):
         self._set_transaction_cancel()
         if self.acquirer_id.provider == "apiboletointer":
             self.cancel_transaction_in_inter()
+            if self.inter_status not in ("BAIXADO", "CANCELADO", "EXPIRADO"):
+                self.write({"inter_status": "CANCELADO"})
 
     @api.model
     def _link_orphaned_boletos_by_invoice(self):

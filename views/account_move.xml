@@ -9,6 +9,13 @@
             </field>
             <page id="aml_tab" position="after">
                 <page id="receivable_payments" string="Cobranças" name="receivable_payments">
+                    <div class="mb-2">
+                        <button name="action_open_new_payment_wizard"
+                                string="Gerar Nova Cobrança (Saldo Remanescente)"
+                                type="object"
+                                class="btn btn-primary"
+                                attrs="{'invisible': ['|', '|', ('state', '!=', 'posted'), ('invoice_payment_state', '=', 'paid'), ('amount_residual', '&lt;=', 0)]}"/>
+                    </div>
                     <field name="transaction_ids">
                         <tree editable="bottom" string="Cobranças" default_order="date_maturity desc" decoration-muted="state == 'cancel'">
                             <field name="state"/>
@@ -16,7 +23,7 @@
                             <field name="date_maturity"/>
                             <field name="amount"/>
                             <field name="inter_status" readonly="1"/>
-                            <field name="transaction_url" widget="url"/>
+                            <field name="boleto_pix_code" readonly="1" widget="CopyClipboardChar"/>
                             <button name="print_pdf_boleto" string="Boleto" type="object"
                                 class="btn btn-primary btn-sm" />
                             <button name="action_verify_transaction" string="Verificar" type="object"

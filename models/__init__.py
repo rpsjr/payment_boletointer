@@ -11,3 +11,4 @@ from . import payment_acquirer
 from . import res_bank
 from . import arquivo_certificado
 from . import account_payment_term
+from . import mail_template

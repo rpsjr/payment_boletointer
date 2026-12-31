@@ -31,6 +31,7 @@
         <field name="arch" type="xml">
             <field name="acquirer_reference" position="after">
                 <field name="inter_status" readonly="1" attrs="{'invisible': [('provider', '!=', 'apiboletointer')]}"/>
+                <field name="boleto_pix_code" readonly="1" widget="CopyClipboardChar" attrs="{'invisible': [('provider', '!=', 'apiboletointer')]}"/>
             </field>
         </field>
     </record>

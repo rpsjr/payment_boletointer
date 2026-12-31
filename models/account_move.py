@@ -1,6 +1,7 @@
 # © 2019 Danimar Ribeiro
 # Part of OdooNext. See LICENSE file for full copyright and licensing details.
 
+import html
 import re
 import iugu
 from datetime import date, timedelta
@@ -8,6 +9,7 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
 from odoo import api, SUPERUSER_ID, _
 from odoo import registry as registry_get
+from odoo.tools.misc import formatLang
 
 import logging
 from .arquivo_certificado import ArquivoCertificado
@@ -59,11 +61,111 @@ class AccountMove(models.Model):
         'account.journal', string='Forma de pagamento')
 
     boleto_inter_skip_generation = fields.Boolean(
-
         string='Pular Geração Boleto Inter',
         copy=False,
         default=False
     )
+
+    boleto_pix_code = fields.Char(
+        string='Pix Copia e Cola',
+        compute='_compute_boleto_pix_code',
+    )
+
+    @api.depends('transaction_ids.state', 'transaction_ids.boleto_pix_code', 'transaction_ids.date_maturity')
+    def _compute_boleto_pix_code(self):
+        for move in self:
+            active_txs = move._get_active_inter_transactions().filtered('boleto_pix_code')
+            move.boleto_pix_code = '\n'.join(active_txs.mapped('boleto_pix_code')) if active_txs else False
+
+    def _get_active_inter_transactions(self):
+        self.ensure_one()
+        return self.transaction_ids.filtered(
+            lambda t: t.acquirer_id.provider == 'apiboletointer'
+            and t.state not in ('cancel', 'error', 'done')
+        ).sorted(key=lambda t: (t.date_maturity or date.min, t.id))
+
+    @staticmethod
+    def _format_pix_code_plain_html(pix_code):
+        """Formata o código PIX Copia e Cola em HTML como texto plano sem virar URL.
+
+        Quebra '.' e '/' com <span> estilizado sem inserir caracteres invisíveis,
+        evitando auto-linkificação por clientes de e-mail (Gmail, Outlook, Apple Mail)
+        e preservando exatamente o mesmo texto plano ao copiar.
+        """
+        escaped = html.escape((pix_code or '').strip())
+        return re.sub(
+            r'[./]',
+            lambda m: '<span style="color:inherit;text-decoration:none;">%s</span>' % m.group(0),
+            escaped,
+        )
+
+    def _get_pix_email_html_block(self):
+        """Gera bloco HTML com o(s) código(s) PIX Copia e Cola em texto plano para e-mail."""
+        self.ensure_one()
+        inter_txs = self._get_active_inter_transactions().filtered('boleto_pix_code')
+        if not inter_txs:
+            return ''
+
+        items_html = []
+        for tx in inter_txs:
+            pix_plain_html = self._format_pix_code_plain_html(tx.boleto_pix_code)
+            due_str = tx.date_maturity.strftime('%d/%m/%Y') if tx.date_maturity else ''
+            try:
+                amount_str = formatLang(self.env, tx.amount, currency_obj=tx.currency_id or self.currency_id)
+            except Exception:
+                amount_str = 'R$ %.2f' % tx.amount
+            meta_parts = []
+            if due_str:
+                meta_parts.append('Vencimento: <strong>%s</strong>' % html.escape(due_str))
+            if amount_str:
+                meta_parts.append('Valor: <strong>%s</strong>' % html.escape(amount_str))
+            meta_line = ''
+            if meta_parts:
+                meta_line = (
+                    '<p style="margin: 0 0 6px 0; font-size: 13px; color: #555555;">'
+                    + ' &mdash; '.join(meta_parts)
+                    + '</p>'
+                )
+            items_html.append(
+                '<div style="margin-bottom: 10px;">'
+                + meta_line
+                + '<div style="padding: 10px; background-color: #ffffff; border: 1px solid #ced4da; '
+                'border-radius: 4px; font-family: monospace; font-size: 12px; color: #212529; '
+                'word-break: break-all; overflow-wrap: anywhere; white-space: pre-wrap; '
+                'user-select: all; -webkit-user-select: all;">'
+                + pix_plain_html
+                + '</div>'
+                + '</div>'
+            )
+
+        return (
+            '<div id="boleto_inter_pix_block" class="boleto-inter-pix-block" '
+            'style="margin: 16px 0; padding: 12px 16px; border: 1px solid #dee2e6; '
+            'border-radius: 4px; background-color: #f8f9fa;">'
+            '<p style="margin: 0 0 6px 0; font-size: 14px; font-weight: bold; color: #212529;">'
+            'Pagamento via PIX (Copia e Cola)'
+            '</p>'
+            '<p style="margin: 0 0 10px 0; font-size: 12px; color: #555555;">'
+            'Copie o código abaixo como texto e cole na opção <strong>PIX Copia e Cola</strong> '
+            'no aplicativo do seu banco:'
+            '</p>'
+            + ''.join(items_html)
+            + '</div>'
+        )
+
+    def action_open_new_payment_wizard(self):
+        self.ensure_one()
+        return {
+            'name': _('Gerar nova cobrança'),
+            'type': 'ir.actions.act_window',
+            'res_model': 'wizard.new.payment.invoice',
+            'view_mode': 'form',
+            'target': 'new',
+            'context': {
+                'active_id': self.id,
+                'active_model': 'account.move',
+            },
+        }
 
     def validate_data_iugu(self):
         errors = []
@@ -101,7 +203,10 @@ class AccountMove(models.Model):
         #if not self.payment_mode_id.display_name == 'BOLETO INTER':
             return
 
-        for moveline in self.receivable_move_line_ids:
+        open_movelines = self.receivable_move_line_ids.filtered(
+            lambda l: not l.reconciled and l.amount_residual > 0
+        )
+        for moveline in open_movelines:
             #self.partner_id.action_synchronize_iugu()
 
             #iugu_p = self.env['payment.acquirer'].search([('provider', '=', 'iugu')])
@@ -234,13 +339,17 @@ class AccountMove(models.Model):
         return super(AccountMove, self).button_draft()
 
     def button_cancel(self):
+        res = super(AccountMove, self).button_cancel()
         for move in self:
             move.boleto_inter_skip_generation = False
             # Cancela transações pendentes vinculadas ao Banco Inter
             for transaction in move.transaction_ids:
-                if transaction.state not in ('done', 'cancel', 'error') and transaction.acquirer_id.provider == 'apiboletointer':
+                if (
+                    transaction.state not in ('done', 'cancel', 'error')
+                    and transaction.acquirer_id.provider == 'apiboletointer'
+                ):
                     transaction.action_cancel_transaction()
-        return super(AccountMove, self).button_cancel()
+        return res
 
     #################  inter methods ###########
 
